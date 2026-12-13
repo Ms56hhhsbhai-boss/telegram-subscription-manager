@@ -369,8 +369,7 @@ async def replacement(message: Message, state: FSMContext):
     for row in rows:
         status = row.get("replacement_status", "Pending")
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Pending", callback_data=f"replacement:{row['id']}:Pending"),
-             InlineKeyboardButton(text="Done", callback_data=f"replacement:{row['id']}:Done")]
+            [InlineKeyboardButton(text="Done", callback_data=f"replacement:{row['id']}:Done")]
         ])
         details = (
             f"🔁 SALE #{row['id']} · ACCOUNT #{row.get('inventory_id', '?')}\\n"
@@ -394,9 +393,6 @@ async def replacement_status(callback: CallbackQuery, state: FSMContext):
         sale_id = int(sale_id)
     except (ValueError, AttributeError):
         await callback.answer("Invalid selection.", show_alert=True)
-        return
-    if status == "Pending":
-        await callback.answer("This replacement is still pending.")
         return
     if status != "Done":
         await callback.answer("Invalid selection.", show_alert=True)
