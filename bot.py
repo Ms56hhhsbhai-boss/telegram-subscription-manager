@@ -372,12 +372,12 @@ async def replacement(message: Message, state: FSMContext):
             [InlineKeyboardButton(text="Done", callback_data=f"replacement:{row['id']}:Done")]
         ])
         details = (
-            f"🔁 SALE #{row['id']} · ACCOUNT #{row.get('inventory_id', '?')}\\n"
-            f"Account: {row.get('item_name', 'Not recorded')}\\n"
-            f"Customer: {row.get('customer') or 'Not specified'}\\n"
-            f"Sale date: {row.get('sold_at', '')[:10]}\\n"
-            f"Warranty: {row.get('warranty', '')} ({row.get('warranty_days', 0)} days)\\n"
-            f"Warranty expires: {row.get('warranty_expires', '')}\\n"
+            f"🔁 SALE #{row['id']} · ACCOUNT #{row.get('inventory_id', '?')}\n"
+            f"Account: {row.get('item_name', 'Not recorded')}\n"
+            f"Customer: {row.get('customer') or 'Not specified'}\n"
+            f"Sale date: {row.get('sold_at', '')[:10]}\n"
+            f"Warranty: {row.get('warranty', '')} ({row.get('warranty_days', 0)} days)\n"
+            f"Warranty expires: {row.get('warranty_expires', '')}\n"
             f"Replacement: {status}"
         )
         await message.answer(details, reply_markup=keyboard)
@@ -412,7 +412,7 @@ async def replacement_status(callback: CallbackQuery, state: FSMContext):
                             replacement_message_id=callback.message.message_id)
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer(
-        f"Send the new replacement account details for SALE #{sale_id} (up to 3000 characters).\\n"
+        f"Send the new replacement account details for SALE #{sale_id} (up to 3000 characters).\n"
         "The replacement is marked Done only after these details are saved. Send /cancel to abort."
     )
     await callback.answer()
@@ -434,13 +434,13 @@ async def replacement_details(message: Message, state: FSMContext):
         return
     await state.clear()
     await message.answer(
-        f"✅ REPLACEMENT COMPLETED — SALE #{data['replacement_sale_id']}\\n\\n"
-        f"New account details:\\n<code>{html.escape(details)}</code>",
+        f"✅ REPLACEMENT COMPLETED — SALE #{data['replacement_sale_id']}\n\n"
+        f"New account details:\n<code>{html.escape(details)}</code>",
         parse_mode="HTML",
     )
     try:
         await message.bot.edit_message_text(
-            f"🔁 SALE #{data['replacement_sale_id']}\\nReplacement: Done ✓",
+            f"🔁 SALE #{data['replacement_sale_id']}\nReplacement: Done ✓",
             chat_id=data["replacement_chat_id"],
             message_id=data["replacement_message_id"],
         )
