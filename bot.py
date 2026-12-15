@@ -39,6 +39,10 @@ class SellItem(StatesGroup):
     customer = State()
 
 
+class ReplacementSearch(StatesGroup):
+    customer = State()
+
+
 class ReplacementDetails(StatesGroup):
     details = State()
 
@@ -356,14 +360,16 @@ async def sell_customer(message: Message, state: FSMContext):
     )
 
 
-@dp.message(Command("replacement"))
-async def replacement(message: Message, state: FSMContext):
-    if not await admin_only(message):
-        return
-    await state.clear()
+async def send_replacement_results(message: Message, query: str = ""):
     rows = db.active_warranty_sales(limit=100)
+    if query.strip().upper() != "ALL":
+        needle = query.strip().casefold()
+        rows = [
+            row for row in rows
+            if needle in str(row.get("customer") or "").casefold()
+        ]
     if not rows:
-        await message.answer("No accounts currently have an active, unused 1M or 2M warranty.")
+        await message.answer("No active, unused warranties found for that customer.")
         return
     await message.answer(f"🔁 ACTIVE WARRANTY REPLACEMENTS — {len(rows)} account(s)")
     for row in rows:
@@ -381,6 +387,29 @@ async def replacement(message: Message, state: FSMContext):
             f"Replacement: {status}"
         )
         await message.answer(details, reply_markup=keyboard)
+
+
+@dp.message(Command("replacement"))
+async def replacement(message: Message, state: FSMContext):
+    if not await admin_only(message):
+        return
+    await state.clear()
+    await state.set_state(ReplacementSearch.customer)
+    await message.answer(
+        "Enter the customer's name (full or partial), or type ALL to show every active warranty:"
+    )
+
+
+@dp.message(ReplacementSearch.customer)
+async def replacement_search(message: Message, state: FSMContext):
+    if not await admin_only(message):
+        return
+    query = (message.text or "").strip()
+    if not query:
+        await message.answer("Enter a customer name, or type ALL.")
+        return
+    await state.clear()
+    await send_replacement_results(message, query)
 
 
 @dp.callback_query(F.data.startswith("replacement:"))
