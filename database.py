@@ -177,6 +177,48 @@ class Database:
             return True, "Replacement details saved. The one-time replacement is now used."
         return False, "This replacement was already completed or could not be saved."
 
+    def save_replacement_from_inventory(self, sale_id, item_id):
+        """Consume an available inventory account for a valid one-time replacement."""
+        sale = self.sales.find_one({"id": int(sale_id)})
+        if not sale or sale.get("warranty") not in ("1M", "2M"):
+            return False, "This sale has no replacement warranty."
+        if sale.get("replacement_status") == "Done":
+            return False, "This one-time replacement has already been completed."
+        try:
+            sold_date = datetime.fromisoformat(sale["sold_at"]).date()
+            days = sale.get("warranty_days") or (45 if sale.get("warranty") == "2M" else 28)
+            expiry = date.fromisoformat(sale["warranty_expires"]) if sale.get("warranty_expires") else sold_date + timedelta(days=int(days))
+        except (KeyError, TypeError, ValueError):
+            return False, "Could not verify this sale's warranty dates."
+        if datetime.now(ZoneInfo("Asia/Kolkata")).date() > expiry:
+            return False, "The warranty period has expired."
+
+        item = self.inventory.find_one_and_update(
+            {"id": int(item_id), "status": "available"},
+            {"$set": {"status": "replacement", "replacement_for_sale": int(sale_id)}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if not item:
+            return False, "That stock is no longer available. Please choose another account."
+
+        details = str(item.get("name") or "").strip()
+        result = self.sales.update_one(
+            {"id": int(sale_id), "replacement_status": {"$ne": "Done"}},
+            {"$set": {
+                "replacement_status": "Done",
+                "replacement_details": details,
+                "replacement_inventory_id": int(item_id),
+                "replacement_at": datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None).isoformat(timespec="seconds"),
+            }},
+        )
+        if result.modified_count:
+            return True, {"details": details, "inventory_id": int(item_id)}
+        self.inventory.update_one(
+            {"id": int(item_id), "status": "replacement", "replacement_for_sale": int(sale_id)},
+            {"$set": {"status": "available"}, "$unset": {"replacement_for_sale": ""}},
+        )
+        return False, "This replacement was already completed or could not be saved."
+
     def add_expense(self, description, amount):
         self.expenses.insert_one({
             "id": self._next_id("expense"), "description": description,
