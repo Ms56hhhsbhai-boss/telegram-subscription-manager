@@ -323,8 +323,8 @@ async def sell_select(callback: CallbackQuery, state: FSMContext):
     await state.update_data(item_id=item_id)
     await state.set_state(SellItem.buying_price)
     await callback.message.edit_text(
-        f"✅ Selected account #{item_id}\\n\\n{item['name'][:2500]}\\n\\n"
-        f"Supplier: {item.get('supplier') or 'Not specified'}\\n\\n"
+        f"✅ Selected account #{item_id}\n\n{item['name'][:2500]}\n\n"
+        f"Supplier: {item.get('supplier') or 'Not specified'}\n\n"
         "Enter the buying price you paid for this account:"
     )
     await callback.answer()
