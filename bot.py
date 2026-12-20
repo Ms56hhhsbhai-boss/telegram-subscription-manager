@@ -235,6 +235,35 @@ async def purchases(message: Message):
     if len(items) >= 60:
         await message.answer("Showing the latest 60 purchase records.")
 
+def sell_keyboard(items, page=0):
+    page_size = 20
+    start = page * page_size
+    page_items = items[start:start + page_size]
+    rows = []
+    buttons = []
+    for item in page_items:
+        supplier = str(item.get("supplier") or "Unknown").strip()
+        label = f"#{item['id']} · {supplier[:14]}"
+        buttons.append(InlineKeyboardButton(
+            text=label,
+            callback_data=f"sell:{item['id']}"
+        ))
+        if len(buttons) == 2:
+            rows.append(buttons)
+            buttons = []
+    if buttons:
+        rows.append(buttons)
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"sellpage:{page - 1}"))
+    if start + page_size < len(items):
+        nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"sellpage:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 @dp.message(Command("sell"))
 async def sell(message: Message, state: FSMContext):
     if not await admin_only(message):
@@ -244,32 +273,59 @@ async def sell(message: Message, state: FSMContext):
     if not items:
         await message.answer("No available stock. Add inventory with /addstock.")
         return
-    lines = ["Which inventory ID are you selling?"]
-    lines += [f"#{x['id']} · {x.get('supplier') or 'Supplier not specified'}" for x in items[:50]]
     await state.set_state(SellItem.item_id)
-    await message.answer("\n".join(lines))
+    await message.answer(
+        f"👇 Tap the stock you want to sell ({len(items)} available):",
+        reply_markup=sell_keyboard(items, 0)
+    )
 
 
-@dp.message(SellItem.item_id)
-async def sell_id(message: Message, state: FSMContext):
-    if not await admin_only(message):
+@dp.callback_query(SellItem.item_id, F.data.startswith("sellpage:"))
+async def sell_page(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
         return
     try:
-        item_id = int((message.text or "").strip().lstrip("#"))
-    except ValueError:
-        await message.answer("Enter a valid inventory ID.")
+        page = int(callback.data.split(":", 1)[1])
+    except (ValueError, AttributeError):
+        await callback.answer("Invalid page.", show_alert=True)
+        return
+    items = db.available_inventory()
+    if not items:
+        await state.clear()
+        await callback.message.edit_text("No available stock. Add inventory with /addstock.")
+        await callback.answer()
+        return
+    max_page = max(0, (len(items) - 1) // 20)
+    page = max(0, min(page, max_page))
+    await callback.message.edit_reply_markup(reply_markup=sell_keyboard(items, page))
+    await callback.answer()
+
+
+@dp.callback_query(SellItem.item_id, F.data.startswith("sell:"))
+async def sell_select(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    try:
+        item_id = int(callback.data.split(":", 1)[1])
+    except (ValueError, AttributeError):
+        await callback.answer("Invalid stock selection.", show_alert=True)
         return
     item = db.get_available_item(item_id)
     if not item:
-        await message.answer("That ID is not available. Check /stock or /cancel.")
+        await callback.answer("That stock is no longer available. Run /sell again.", show_alert=True)
+        await callback.message.edit_reply_markup(reply_markup=None)
+        await state.clear()
         return
     await state.update_data(item_id=item_id)
     await state.set_state(SellItem.buying_price)
-    await message.answer(
-        f"Selected account #{item_id}\n\n{item['name'][:2500]}\n\n"
-        f"Supplier: {item.get('supplier') or 'Not specified'}\n\n"
+    await callback.message.edit_text(
+        f"✅ Selected account #{item_id}\\n\\n{item['name'][:2500]}\\n\\n"
+        f"Supplier: {item.get('supplier') or 'Not specified'}\\n\\n"
         "Enter the buying price you paid for this account:"
     )
+    await callback.answer()
 
 
 @dp.message(SellItem.buying_price)
