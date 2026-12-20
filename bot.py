@@ -44,6 +44,8 @@ class ReplacementSearch(StatesGroup):
 
 
 class ReplacementDetails(StatesGroup):
+    method = State()
+    stock = State()
     details = State()
 
 
@@ -492,15 +494,115 @@ async def replacement_status(callback: CallbackQuery, state: FSMContext):
         return
 
     await state.clear()
-    await state.set_state(ReplacementDetails.details)
+    await state.set_state(ReplacementDetails.method)
     await state.update_data(replacement_sale_id=sale_id, replacement_chat_id=callback.message.chat.id,
                             replacement_message_id=callback.message.message_id)
     await callback.message.edit_reply_markup(reply_markup=None)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📦 Choose from stock", callback_data="replacementmethod:stock")],
+        [InlineKeyboardButton(text="✍️ Enter manually", callback_data="replacementmethod:manual")],
+    ])
     await callback.message.answer(
-        f"Send the new replacement account details for SALE #{sale_id} (up to 3000 characters).\n"
-        "The replacement is marked Done only after these details are saved. Send /cancel to abort."
+        f"How do you want to add the replacement for SALE #{sale_id}?",
+        reply_markup=keyboard,
     )
     await callback.answer()
+
+
+def replacement_stock_keyboard(items, page=0):
+    page_size = 20
+    start = page * page_size
+    rows = []
+    buttons = []
+    for item in items[start:start + page_size]:
+        supplier = str(item.get("supplier") or "Unknown").strip()
+        buttons.append(InlineKeyboardButton(text=f"#{item['id']} · {supplier[:14]}",
+                                             callback_data=f"replacementstock:{item['id']}"))
+        if len(buttons) == 2:
+            rows.append(buttons)
+            buttons = []
+    if buttons:
+        rows.append(buttons)
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"replacementstockpage:{page - 1}"))
+    if start + page_size < len(items):
+        nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"replacementstockpage:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.callback_query(ReplacementDetails.method, F.data.startswith("replacementmethod:"))
+async def replacement_method(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    method = callback.data.split(":", 1)[1]
+    if method == "manual":
+        await state.set_state(ReplacementDetails.details)
+        await callback.message.edit_text("Send the new replacement account details (up to 3000 characters). The replacement is marked Done only after saving. Send /cancel to abort.")
+    elif method == "stock":
+        items = db.available_inventory()
+        if not items:
+            await callback.answer("No available stock. Choose manual entry instead.", show_alert=True)
+            return
+        await state.set_state(ReplacementDetails.stock)
+        await callback.message.edit_text(
+            f"👇 Tap the stock account to use as replacement ({len(items)} available):",
+            reply_markup=replacement_stock_keyboard(items, 0),
+        )
+    else:
+        await callback.answer("Invalid option.", show_alert=True)
+        return
+    await callback.answer()
+
+
+@dp.callback_query(ReplacementDetails.stock, F.data.startswith("replacementstockpage:"))
+async def replacement_stock_page(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    try:
+        page = int(callback.data.split(":", 1)[1])
+    except (ValueError, AttributeError):
+        await callback.answer("Invalid page.", show_alert=True)
+        return
+    items = db.available_inventory()
+    if not items:
+        await state.clear()
+        await callback.message.edit_text("No available stock. Run /replacement again.")
+        await callback.answer()
+        return
+    page = max(0, min(page, (len(items) - 1) // 20))
+    await callback.message.edit_reply_markup(reply_markup=replacement_stock_keyboard(items, page))
+    await callback.answer()
+
+
+@dp.callback_query(ReplacementDetails.stock, F.data.startswith("replacementstock:"))
+async def replacement_stock_select(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    try:
+        item_id = int(callback.data.split(":", 1)[1])
+    except (ValueError, AttributeError):
+        await callback.answer("Invalid stock selection.", show_alert=True)
+        return
+    data = await state.get_data()
+    ok, result = db.save_replacement_from_inventory(data["replacement_sale_id"], item_id)
+    if not ok:
+        await callback.answer(str(result), show_alert=True)
+        return
+    await state.clear()
+    await callback.message.edit_text(
+        f"🔁 SALE #{data['replacement_sale_id']}\\nReplacement: Done ✓\\nStock account used: #{item_id}"
+    )
+    await callback.message.answer(
+        f"✅ REPLACEMENT COMPLETED — SALE #{data['replacement_sale_id']}\\nUsed inventory account #{item_id}.\\n\\nNew account details:\\n<code>{html.escape(result['details'])}</code>",
+        parse_mode="HTML",
+    )
+    await callback.answer("Replacement saved.")
 
 
 @dp.message(ReplacementDetails.details)
