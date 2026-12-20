@@ -596,10 +596,10 @@ async def replacement_stock_select(callback: CallbackQuery, state: FSMContext):
         return
     await state.clear()
     await callback.message.edit_text(
-        f"🔁 SALE #{data['replacement_sale_id']}\\nReplacement: Done ✓\\nStock account used: #{item_id}"
+        f"🔁 SALE #{data['replacement_sale_id']}\nReplacement: Done ✓\nStock account used: #{item_id}"
     )
     await callback.message.answer(
-        f"✅ REPLACEMENT COMPLETED — SALE #{data['replacement_sale_id']}\\nUsed inventory account #{item_id}.\\n\\nNew account details:\\n<code>{html.escape(result['details'])}</code>",
+        f"✅ REPLACEMENT COMPLETED — SALE #{data['replacement_sale_id']}\nUsed inventory account #{item_id}.\n\nNew account details:\n<code>{html.escape(result['details'])}</code>",
         parse_mode="HTML",
     )
     await callback.answer("Replacement saved.")
