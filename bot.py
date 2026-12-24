@@ -405,16 +405,20 @@ async def sell_customer(message: Message, state: FSMContext):
     account_details = html.escape(result["name"])
     customer_ref = html.escape(result["customer"] or "Not specified")
     await message.answer(
-        "✅ <b>SALE COMPLETED</b>\n\n"
-        f"<b>Account ID:</b> #{result['item_id']}\n"
-        f"<b>Account details:</b>\n<code>{account_details}</code>\n\n"
-        f"<b>Buying date:</b> {buying_date}\n"
-        f"<b>Sold on:</b> {sale_date}\n"
-        f"<b>Warranty:</b> {warranty_text}\n"
-        f"<b>Warranty expiry:</b> {expiry_text}\n"
-        f"<b>Customer reference:</b> {customer_ref}\n\n"
-        '<a href="https://2fa.online/">Get 2FA code</a>',
+        "🟢 <b>SALE COMPLETED</b>\\n"
+        "━━━━━━━━━━━━━━━━━━\\n\\n"
+        f"🆔 <b>Account ID:</b> #{result['item_id']}\\n"
+        f"📦 <b>Account details</b>\\n<code>{account_details}</code>\\n\\n"
+        f"📅 <b>Sold on:</b> {sale_date}\\n"
+        f"🛡 <b>Warranty:</b> {warranty_text}\\n"
+        f"⏳ <b>Expires:</b> {expiry_text}\\n"
+        f"👤 <b>Customer:</b> {customer_ref}\\n\\n"
+        "━━━━━━━━━━━━━━━━━━\\n"
+        "📢 <b>Stay connected for updates</b>\\n"
+        '<a href="https://t.me/ScarFace_servicess">Join ScarFace Services</a>\\n\\n'
+        '🔐 <a href="https://2fa.online/">Get 2FA code</a>',
         parse_mode="HTML",
+        disable_web_page_preview=True,
     )
 
 
