@@ -107,7 +107,7 @@ class Database:
             )
         sale_id = self._next_id("sales")
         sale_doc = {
-            "id": sale_id, "inventory_id": int(item_id), "customer": customer_name,
+            "id": sale_id, "status": "completed", "inventory_id": int(item_id), "customer": customer_name,
             "item_name": item["name"], "supplier": item.get("supplier", ""),
             "photo_file_id": item.get("photo_file_id"), "cost": float(cost),
             "price": float(price), "profit": float(profit), "warranty": warranty, "sold_at": now,
@@ -126,7 +126,7 @@ class Database:
 
         today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
         rows = list(self.sales.find(
-            {"warranty": {"$in": ["1M", "2M"]}, "replacement_status": {"$ne": "Done"}},
+            {"warranty": {"$in": ["1M", "2M"]}, "replacement_status": {"$ne": "Done"}, "status": {"$ne": "voided"}},
             {"_id": 0},
         ).sort("id", -1).limit(int(limit) * 3))
 
@@ -219,6 +219,56 @@ class Database:
         )
         return False, "This replacement was already completed or could not be saved."
 
+    def get_undoable_sale(self, sale_id):
+        return self.sales.find_one(
+            {"id": int(sale_id), "status": {"$ne": "voided"}, "replacement_status": {"$ne": "Done"}},
+            {"_id": 0},
+        )
+
+    def recent_undoable_sales(self, limit=100):
+        rows = list(self.sales.find(
+            {"status": {"$ne": "voided"}, "replacement_status": {"$ne": "Done"}},
+            {"_id": 0},
+        ).sort("id", -1).limit(int(limit)))
+        eligible = []
+        for sale in rows:
+            item = self.inventory.find_one(
+                {"id": int(sale.get("inventory_id", -1)), "status": "sold"},
+                {"_id": 0, "id": 1},
+            )
+            if item:
+                eligible.append(sale)
+        return eligible
+
+    def undo_sale(self, sale_id):
+        """Void a sale and quarantine its account so it cannot re-enter stock."""
+        sale_id = int(sale_id)
+        sale = self.get_undoable_sale(sale_id)
+        if not sale:
+            return False, "Sale not found, already voided, or its replacement is completed."
+        inventory_id = int(sale.get("inventory_id", -1))
+        stamp = datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None).isoformat(timespec="seconds")
+
+        changed = self.sales.update_one(
+            {"id": sale_id, "status": {"$ne": "voided"}, "replacement_status": {"$ne": "Done"}},
+            {"$set": {"status": "voided", "voided_at": stamp}},
+        )
+        if not changed.modified_count:
+            return False, "This sale was already changed. Refresh /unsell and try again."
+
+        inventory_change = self.inventory.update_one(
+            {"id": inventory_id, "status": "sold"},
+            {"$set": {"status": "removed", "removed_at": stamp, "removed_reason": "sale_undone"}},
+        )
+        if not inventory_change.modified_count:
+            # Restore the sale's prior active status if the inventory could not be quarantined.
+            self.sales.update_one(
+                {"id": sale_id, "status": "voided"},
+                {"$unset": {"status": "", "voided_at": ""}},
+            )
+            return False, "The linked account was not in SOLD status, so nothing was changed."
+        return True, {"inventory_id": inventory_id}
+
     def add_expense(self, description, amount):
         self.expenses.insert_one({
             "id": self._next_id("expense"), "description": description,
@@ -226,7 +276,7 @@ class Database:
         })
 
     def report(self, start_date):
-        sales = list(self.sales.find({"sold_at": {"$gte": start_date}}))
+        sales = list(self.sales.find({"sold_at": {"$gte": start_date}, "status": {"$ne": "voided"}}))
         expenses = list(self.expenses.find({"created_at": {"$gte": start_date}}))
         revenue = sum((self._money(x["price"]) for x in sales), Decimal("0"))
         cost = sum((self._money(x["cost"]) for x in sales), Decimal("0"))
@@ -238,13 +288,14 @@ class Database:
                 "stock": self.inventory.count_documents({"status": "available"})}
 
     def sales_history(self, limit=20):
-        rows = list(self.sales.find({}, {"_id": 0}).sort("id", -1).limit(int(limit)))
+        rows = list(self.sales.find({"status": {"$ne": "voided"}}, {"_id": 0}).sort("id", -1).limit(int(limit)))
         for row in rows:
             row["name"] = row.get("item_name", "")
         return rows
 
     def customer_history(self):
         pipeline = [
+            {"$match": {"status": {"$ne": "voided"}}},
             {"$group": {"_id": "$customer", "orders": {"$sum": 1}, "revenue": {"$sum": "$price"}}},
             {"$sort": {"revenue": -1}},
         ]
