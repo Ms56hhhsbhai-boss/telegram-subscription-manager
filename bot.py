@@ -58,6 +58,10 @@ class ResetData(StatesGroup):
     confirm = State()
 
 
+class UndoSale(StatesGroup):
+    confirm = State()
+
+
 def money(value):
     return f"₹{Decimal(str(value or 0)):,.2f}"
 
@@ -207,6 +211,134 @@ async def stock(message: Message):
             await message.answer(text)
     if len(items) > 60:
         await message.answer(f"Showing first 60 of {len(items)} accounts.")
+
+
+
+def unsell_keyboard(items, page=0):
+    page_size = 20
+    start = page * page_size
+    rows = []
+    buttons = []
+    for sale in items[start:start + page_size]:
+        customer = str(sale.get("customer") or "No customer").strip()
+        label = f"Sale #{sale['id']} · {customer[:12]}"
+        buttons.append(InlineKeyboardButton(text=label, callback_data=f"unsell:{sale['id']}"))
+        if len(buttons) == 2:
+            rows.append(buttons)
+            buttons = []
+    if buttons:
+        rows.append(buttons)
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"unsellpage:{page - 1}"))
+    if start + page_size < len(items):
+        nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"unsellpage:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.message(Command("unsell"))
+async def unsell(message: Message, state: FSMContext):
+    if not await admin_only(message):
+        return
+    await state.clear()
+    items = db.recent_undoable_sales(limit=100)
+    if not items:
+        await message.answer("No sales are available to undo. Completed replacements cannot be undone.")
+        return
+    await state.set_state(UndoSale.confirm)
+    await message.answer(
+        "Choose the sale you want to undo. The account will be marked REMOVED — it will NOT return to /stock or the replacement stock picker.",
+        reply_markup=unsell_keyboard(items, 0)
+    )
+
+
+@dp.callback_query(UndoSale.confirm, F.data.startswith("unsellpage:"))
+async def unsell_page(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    try:
+        page = int(callback.data.split(":", 1)[1])
+    except (ValueError, AttributeError):
+        await callback.answer("Invalid page.", show_alert=True)
+        return
+    items = db.recent_undoable_sales(limit=100)
+    if not items:
+        await state.clear()
+        await callback.message.edit_text("No sales are available to undo.")
+        await callback.answer()
+        return
+    page = max(0, min(page, (len(items) - 1) // 20))
+    await callback.message.edit_reply_markup(reply_markup=unsell_keyboard(items, page))
+    await callback.answer()
+
+
+@dp.callback_query(UndoSale.confirm, F.data.startswith("unsell:"))
+async def unsell_select(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    try:
+        sale_id = int(callback.data.split(":", 1)[1])
+    except (ValueError, AttributeError):
+        await callback.answer("Invalid sale selection.", show_alert=True)
+        return
+    sale = db.get_undoable_sale(sale_id)
+    if not sale:
+        await callback.answer("This sale can no longer be undone.", show_alert=True)
+        return
+    await state.update_data(undo_sale_id=sale_id)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Confirm undo", callback_data=f"unsellconfirm:{sale_id}"),
+        InlineKeyboardButton(text="Cancel", callback_data="unsellcancel"),
+    ]])
+    await callback.message.edit_text(
+        f"⚠️ UNDO SALE #{sale_id}?\n\n"
+        f"Customer: {sale.get('customer') or 'Not specified'}\n"
+        f"Account: #{sale.get('inventory_id')}\n"
+        f"Sold on: {sale.get('sold_at', '')[:10]}\n\n"
+        "The sale will be excluded from reports and history. The account will be marked REMOVED, not returned to stock. Continue?",
+        reply_markup=keyboard
+    )
+    await callback.answer()
+
+
+@dp.callback_query(UndoSale.confirm, F.data == "unsellcancel")
+async def unsell_cancel(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    await state.clear()
+    await callback.message.edit_text("Undo cancelled. No records were changed.")
+    await callback.answer()
+
+
+@dp.callback_query(UndoSale.confirm, F.data.startswith("unsellconfirm:"))
+async def unsell_confirm(callback: CallbackQuery, state: FSMContext):
+    if not ADMIN_ID or callback.from_user.id != ADMIN_ID:
+        await callback.answer("Private admin only.", show_alert=True)
+        return
+    try:
+        sale_id = int(callback.data.split(":", 1)[1])
+    except (ValueError, AttributeError):
+        await callback.answer("Invalid sale selection.", show_alert=True)
+        return
+    ok, result = db.undo_sale(sale_id)
+    await state.clear()
+    if not ok:
+        await callback.message.edit_text(f"❌ Could not undo this sale: {result}")
+        await callback.answer()
+        return
+    await callback.message.edit_text(
+        f"✅ SALE #{sale_id} UNDONE\n\n"
+        f"Account #{result['inventory_id']} marked REMOVED.\n"
+        "It will not appear in /stock or /replacement stock selection.\n"
+        "The sale is excluded from reports and customer/sales history. Original record retained for audit."
+    )
+    await callback.answer("Sale undone.")
+
 
 @dp.message(Command("purchases"))
 async def purchases(message: Message):
